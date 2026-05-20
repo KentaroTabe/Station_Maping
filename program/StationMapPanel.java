@@ -1,4 +1,4 @@
-// // StationMapPanel.java
+// StationMapPanel.java
 import javax.swing.*;
 import java.awt.*;
 import java.awt.geom.Rectangle2D;
@@ -61,43 +61,43 @@ public class StationMapPanel extends JPanel {
         Graphics2D g2d = (Graphics2D) g;
         g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-        // // 1. 描画可能領域のサイズを計算
-        // int drawableWidth = getWidth() - 2 * MARGIN;
-        // int drawableHeight = getHeight() - 2 * MARGIN;
-        // if (drawableWidth <= 0 || drawableHeight <= 0) return;
+        // 1. 描画可能領域のサイズを計算
+        int drawableWidth = getWidth() - 2 * MARGIN;
+        int drawableHeight = getHeight() - 2 * MARGIN;
+        if (drawableWidth <= 0 || drawableHeight <= 0) return;
 
-        // // 2. 緯度経度の範囲を計算
-        // double lonRange = maxLon - minLon;
-        // double latRange = maxLat - minLat;
-        // if (lonRange <= 0 || latRange <= 0) return;
-        
-        // // 3. 縦横それぞれの縮尺を計算し、より小さい方を統一スケールとして採用
-        // double scaleX = drawableWidth / lonRange;
-        // double scaleY = drawableHeight / latRange;
-        // double scale = Math.min(scaleX, scaleY);
-
-        // // 4. 統一スケールで描画した際の地図のピクセルサイズを計算
-        // double mapPixelWidth = lonRange * scale;
-        // double mapPixelHeight = latRange * scale;
-
-        // // 5. 地図を描画領域の中央に配置するためのオフセット（余白）を計算
-        // double offsetX = MARGIN + (drawableWidth - mapPixelWidth) / 2.0;
-        // double offsetY = MARGIN + (drawableHeight - mapPixelHeight) / 2.0;
-
-
-        drawPopulationBackground(g2d);
-        drawStations(g2d);
-    }
-
-    private void drawPopulationBackground(Graphics2D g2d) {
-        if (populationData == null || populationData.isEmpty()) return;
-
-        int panelWidth = getWidth();
-        int panelHeight = getHeight();
+        // 2. 緯度経度の範囲を計算
         double lonRange = maxLon - minLon;
         double latRange = maxLat - minLat;
-        double scaleX = (panelWidth - 2 * MARGIN) / lonRange;
-        double scaleY = (panelHeight - 2 * MARGIN) / latRange;
+        if (lonRange <= 0 || latRange <= 0) return;
+        
+        // 【重要】高緯度ほど経度幅が狭くなる特性を補正するため、中心緯度におけるCos値を計算
+        // (単純な緯度経度の数値の比率（正距円筒図法）で合わせたい場合は cosLat = 1.0 にしてください)
+        double midLat = (minLat + maxLat) / 2.0;
+        double cosLat = Math.cos(Math.toRadians(midLat));
+
+        // 3. 縦横それぞれの縮尺を計算し、より小さい方を「統一スケール」として採用
+        double scaleX = drawableWidth / (lonRange * cosLat);
+        double scaleY = drawableHeight / latRange;
+        double scale = Math.min(scaleX, scaleY);
+
+        // 4. 統一スケールで描画した際の地図の実際のピクセルサイズを計算
+        double mapPixelWidth = lonRange * cosLat * scale;
+        double mapPixelHeight = latRange * scale;
+
+        // 5. 地図を描画領域の中央に配置するためのオフセット（余白）を計算
+        double offsetX = MARGIN + (drawableWidth - mapPixelWidth) / 2.0;
+        double offsetY = MARGIN + (drawableHeight - mapPixelHeight) / 2.0;
+
+        // 描画メソッドに計算したスケールとオフセットを渡す
+        drawPopulationBackground(g2d, scale, cosLat, offsetX, offsetY);
+        drawStations(g2d, scale, cosLat, offsetX, offsetY);
+    }
+
+    private void drawPopulationBackground(Graphics2D g2d, double scale, double cosLat, double offsetX, double offsetY) {
+        if (populationData == null || populationData.isEmpty()) return;
+
+        int panelHeight = getHeight();
 
         for (PopulationMesh mesh : populationData) {
             try {
@@ -106,10 +106,15 @@ public class StationMapPanel extends JPanel {
                 if (bounds.getMaxX() > minLon && bounds.getX() < maxLon &&
                     bounds.getMaxY() > minLat && bounds.getY() < maxLat) {
 
-                    int x = MARGIN + (int) ((bounds.getX() - minLon) * scaleX);
-                    int y = panelHeight - MARGIN - (int) ((bounds.getY() + bounds.getHeight() - minLat) * scaleY);
-                    int w = (int) Math.ceil(bounds.getWidth() * scaleX);
-                    int h = (int) Math.ceil(bounds.getHeight() * scaleY);
+                    // 経度方向の座標変換には scale * cosLat を適用
+                    int x = (int) (offsetX + (bounds.getX() - minLon) * scale * cosLat);
+                    
+                    // Javaの座標（上が0）に対応するため、画面下端(panelHeight - offsetY)から緯度方向のピクセル数を引く
+                    int y = panelHeight - (int) offsetY - (int) ((bounds.getY() + bounds.getHeight() - minLat) * scale);
+                    
+                    // メッシュの幅と高さも統一スケールに基づいて計算
+                    int w = (int) Math.ceil(bounds.getWidth() * scale * cosLat);
+                    int h = (int) Math.ceil(bounds.getHeight() * scale);
                     
                     g2d.setColor(getColorForPopulation(mesh.getPopulation()));
                     g2d.fillRect(x, y, w, h);
@@ -120,25 +125,21 @@ public class StationMapPanel extends JPanel {
         }
     }
     
-    private void drawStations(Graphics2D g2d) {
+    private void drawStations(Graphics2D g2d, double scale, double cosLat, double offsetX, double offsetY) {
         if (allStations.isEmpty()) return;
         
-        int panelWidth = getWidth();
         int panelHeight = getHeight();
-        double lonRange = maxLon - minLon;
-        double latRange = maxLat - minLat;
-        double scaleX = (panelWidth - 2 * MARGIN) / lonRange;
-        double scaleY = (panelHeight - 2 * MARGIN) / latRange;
-
-        // g2d.setColor(new Color(255, 255, 255, 200)); // 半透明の白
-        g2d.setColor(new Color(0, 0, 0, 200));
+        g2d.setColor(new Color(0, 0, 0, 200)); // 半透明の黒
 
         for (Station station : allStations) {
              if (station.getLatitude() >= minLat && station.getLatitude() <= maxLat &&
                 station.getLongitude() >= minLon && station.getLongitude() <= maxLon) {
-                int x = MARGIN + (int) ((station.getLongitude() - minLon) * scaleX);
-                int y = panelHeight - MARGIN - (int) ((station.getLatitude() - minLat) * scaleY);
-                g2d.fillOval(x-1, y-1, 2, 2);
+                 
+                // 背景と同じロジックで駅をプロット
+                int x = (int) (offsetX + (station.getLongitude() - minLon) * scale * cosLat);
+                int y = panelHeight - (int) offsetY - (int) ((station.getLatitude() - minLat) * scale);
+                
+                g2d.fillOval(x - 1, y - 1, 2, 2);
             }
         }
     }
@@ -149,27 +150,21 @@ public class StationMapPanel extends JPanel {
      * @return 対応する色（不透明度で濃淡を表現）
      */
     private Color getColorForPopulation(int population) {
-        // 人口が0以下のメッシュは描画しない（完全に透明）
         if (population <= 0) {
             return new Color(0, 0, 0, 0);
         }
         
-        // データセットの最大人口が0または1の場合は、最低色の薄い青を返す
         if (this.maxPopulation <= 1) {
-            return new Color(30, 144, 255, 50); // 薄い青色
+            return new Color(30, 144, 255, 50);
         }
 
-        // 対数スケールで0.0から1.0の比率を計算
         double ratio = Math.log(population) / Math.log(this.maxPopulation);
-        ratio = Math.max(0.0, Math.min(1.0, ratio)); // 念のため比率を0.0-1.0の範囲に収める
+        ratio = Math.max(0.0, Math.min(1.0, ratio));
 
-        // 色は青系統の色で固定
         int red = 30;
         int green = 144;
         int blue = 255;
         
-        // 不透明度（アルファ値）を人口比率に応じて変化させる (最低30から最大220まで)
-        // これにより「青の濃淡」が表現される
         int alpha = 30 + (int)(190 * ratio);
 
         return new Color(red, green, blue, alpha);
